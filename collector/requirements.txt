@@ -1,3 +1,0 @@
-websockets>=12,<17
-shapely>=2.0,<3
-requests>=2.31

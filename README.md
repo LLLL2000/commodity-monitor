@@ -1,159 +1,88 @@
-# Seaborne Commodity Activity Monitor
+# Seaborne Export Monitor
 
-Tracks seaborne commodity export/import **activity** in near-real-time by pairing free
-**AIS vessel data** with a hand-curated **berth registry**. The berth a vessel calls at
-supplies the commodity — a bulk carrier at a single-purpose copper terminal ≈ a copper
-export. The tool is **commodity-agnostic**: coverage grows by adding rows to
-`registry.json`, never by changing code.
+**Live:** https://llll2000.github.io/commodity-monitor/
 
-> **This reports an activity *proxy*, not verified cargo tonnage.** That framing is a
-> first-class constraint of the design, not a disclaimer bolted on at the end.
+How much copper concentrate and iron ore is leaving Chile and Peru by sea, read from ship
+movements before customs data are published, and an honest test of how far that signal can
+be trusted.
 
-v1 seed = **Latin American copper + lithium** (10 terminals in Chile & Peru).
+- **Activity monitor.** Daily dry-bulk export tonnage and vessel calls for the mining ports of
+  each corridor (IMF PortWatch, satellite AIS), as a 28-day rolling sum compared with the
+  corridor's own previous two years (median and MAD, flagged beyond two robust standard deviations).
+- **Bridge to customs.** Monthly customs export volume (UN Comtrade) regressed on the monthly
+  tonnage of each port by non-negative least squares, with an estimated registration lag.
+- **Out-of-sample score.** Every month from the fourth year on is nowcast by a model that only
+  saw customs data already published at the time, and compared with two naive rules (12-month
+  mean, same month last year). The page shows the result for each corridor, including when
+  the port signal does not help.
 
----
+The pipeline runs daily on GitHub Actions and deploys to GitHub Pages. No server, no API keys.
 
-## Build status
+## What the test says so far
 
-| Phase | Scope | Status |
-|---|---|---|
-| 0 | `registry.json` + v1 seed terminals | ✅ **done** (10 terminals, geometry, verification flags) |
-| 1 | Collector: AIS ingest → port-call detection → `state.json` **+ Leaflet console** | ✅ **done & tested** (collector + frontend) |
-| 2 | Comtrade → `flows.json` | 🟢 complete & tested; endpoint verified — set `COMTRADE_KEY` (free tier) to go live |
-| 3 | LME / World Bank / GFEX → `prices.json` | 🟢 copper **live** (World Bank Pink Sheet, no key); lithium sample (no free source) |
-| 4 | z-score anomaly alerts (email) | ✅ **done** (logic + SMTP, tested) |
-| 5 | Methodology tab, deploy | ✅ methodology + legend in UI; collector **live on this PC** ($0 background task, auto-start + auto-restart, serves :8080) — see `docs/run-on-this-pc.md`; cloud option open |
+| Corridor | Months scored | RMSE vs 12-month mean | RMSE vs same month last year | Reading |
+|---|---|---|---|---|
+| Chile, copper concentrate | 55 | 1.04 | 0.88 | Mixed: no gain over the 12-month mean |
+| Chile, iron ore | 55 | 1.07 | 0.97 | No usable monthly signal |
+| Peru, copper and iron ore | n/a | n/a | n/a | Activity only: Peru's monthly customs series on Comtrade is incomplete |
 
-The **collector is provably working**: `python -m pytest` passes 6 tests covering
-arrival/dwell/departure, transit rejection, queue detection, and anomaly gating, and a
-built-in **simulator** runs the whole pipeline end-to-end **with no API key** and writes a
-real `data/state.json`.
+A ratio below 1 means the port-based nowcast had the smaller error. The Chilean corridors are
+hard cases for known reasons: copper concentrate is a minority of the bulk tonnage at mixed
+ports (salt, iron ore, coal and acid use the same bays), Chilean customs records concentrate by
+copper content rather than gross weight, and two important loaders (Los Vilos for copper,
+Huasco for iron ore) are not in PortWatch. So the tool is currently reliable as an activity
+monitor and not as a customs nowcast, and the page says so.
 
----
+Next step: add single-commodity corridors where the same method should have real power
+(Pilbara and Brazilian iron ore, Australian and South African coal). That is a `registry.json`
+edit plus a data back-fill; no code changes.
 
-## Repo layout
+## How it is built
 
 ```
-registry.json               # THE HEART — edit this to add coverage. Never hardcode terminals/commodities.
-collector/
-  config.py                 # env-driven thresholds + paths (behaviour only; no domain data)
-  registry.py               # loads/validates registry.json, builds Shapely geometry, haversine, attribution
-  ais.py                    # AIS ship-type code -> coarse vessel_class
-  store.py                  # SQLite: event log (=> baselines) + per-MMSI static cache + alert dedupe
-  detector.py               # port-call state machine, rolling metrics, activity index + z-score, state.json
-  alerts.py                 # SMTP anomaly emails (logs-only if SMTP unset), per-terminal cooldown
-  ingest.py                 # live AISStream.io WebSocket client (server-side key, reconnect)
-  simulator.py              # synthetic AIS feed + history seeding for demo/tests (NO key needed)
-  collector.py              # entrypoint: source -> detector -> periodic snapshot + alerts
-  tests/test_detector.py    # unit tests for the detection engine
-  Dockerfile, fly.toml, requirements.txt
-jobs/
-  flows_job.py              # Phase 2: UN Comtrade -> flows.json (registry-driven; endpoint TODO)
-  prices_job.py             # Phase 3: World Bank Pink Sheet -> prices.json (copper live; lithium stub)
-data/
-  state.json                # generated by the collector (sample here, from the simulator)
-  flows.json, prices.json   # SAMPLE data matching the §6 contracts (so the frontend renders)
-web/
-  index.html                # self-contained "hydrographic console" (Leaflet + CartoDB); polls data/*.json
-  _template.html, build.py  # source template + injector (bakes a seed copy in so it renders offline)
-  data/                     # JSON served to the page (copy/point the collector's output here)
-scripts/gen_registry.py     # reproducible generator for the v1 seed registry
-.github/workflows/          # cron for the enrichment jobs
+registry.json          corridors, ports, countries, price series (the only place with domain knowledge)
+monitor/
+  portwatch.py         IMF PortWatch client and daily cache (re-pulls a 45-day revision window)
+  customs.py           UN Comtrade client and monthly cache (keyless endpoint, rate-limit aware)
+  prices.py            IMF commodity prices via FRED
+  stats.py             rolling activity, robust z-score, NNLS bridge, pseudo-real-time scoring
+  build.py             caches -> web/data/monitor.json
+tests/                 offline unit tests, including a look-ahead tamper test for the scoring
+web/index.html         one static page: vanilla JS, hand-written SVG charts, Leaflet map
+.github/workflows/update.yml   test -> refresh data -> commit caches -> deploy
 ```
 
----
+Ports are assigned to a corridor on prior knowledge of what they ship, never on fit; the
+regression then estimates how much of each port's tonnage is the commodity. The intercept
+stands for cargo loaded at ports PortWatch does not cover.
 
-## Run it now (no keys required)
+## Run it
 
 ```bash
-pip install -r collector/requirements.txt
-python -m pytest collector/tests -q                       # 6 passing
-python -m collector.collector --simulate --once --seed-history   # writes data/state.json
+pip install -r requirements-dev.txt
+python -m pytest -q
+python -m monitor build                     # rebuild page data from the committed caches (no network)
+python -m monitor update --skip-customs     # refresh port data and prices
+python -m http.server 8000 --directory web
 ```
 
-`--seed-history` backfills ~14 weeks of synthetic port calls so `activity_index` / `z`
-are meaningful immediately, and nudges Puerto Coloso into a spike (`z≈3.7`) to exercise
-the baseline maths. Run the streaming demo (writes a snapshot every ~45s) with
-`--simulate --seed-history` (drop `--once`).
+## Data and limits
 
-## View the console
+- **IMF PortWatch**: daily port calls and trade-volume estimates from satellite AIS (Cerdeiro,
+  Komaromi, Liu and Saeed, IMF WP/20/57). Tonnage is modelled from vessel size and draught,
+  not read from manifests. Published weekly, about a week behind; recent weeks are revised.
+- **UN Comtrade**: monthly net weight by HS code as reported by national customs, two to three
+  months behind. The month is the declaration date, not the sailing date.
+- Only bulk cargo is covered. Copper cathodes and lithium products move in containers and
+  cannot be told apart from other boxes.
 
-```bash
-cd web && python -m http.server 8000     # then open http://localhost:8000
-```
+## Design history
 
-The page boots from a bundled data snapshot (so opening `web/index.html` directly shows a
-working map), then polls `web/data/*.json` every 20s for live updates. Terminals are
-coloured by activity index (teal → amber → magenta); a terminal with |z| ≥ 2 emits a
-**dashed magenta ring**, upgrading to a **solid ring** only once its berth polygon is
-verified and the email alert arms. Click any terminal for metrics, a 30-day departures
-sparkline, the customs destination split, and the latest export figure. The **Methodology**
-button lays out every caveat from §8. To wire it to the live collector, point the collector's
-`STATE_PATH` at `web/data/state.json` (and the jobs at `web/data/flows.json` / `prices.json`),
-or set `DATA_BASE` at the top of the page to wherever those files are served. After changing
-`_template.html`, re-run `python build.py`.
+Version 1 collected AIS positions itself from a free terrestrial feed and matched them to
+hand-drawn berth polygons. In four months it logged 74 port-call events at 2 of its 11
+terminals: coverage, not code, was the binding constraint, and it needed an always-on machine.
+Version 2 keeps the registry-driven design and the anomaly logic but takes port activity from
+PortWatch, which has full coverage and history back to 2019, and adds the customs validation.
+Version 1 is preserved at tag `v1-ais-collector`.
 
-## Run it live
-
-1. Get a free AISStream.io key (register via GitHub) and put it in `.env` as `AISSTREAM_KEY`.
-   **The key stays server-side.** The frontend never touches AIS — it only polls the JSON files.
-2. `AISSTREAM_KEY=... python -m collector.collector --live`
-
-The bounding box is derived from the registry extents + margin (override with `BBOX_OVERRIDE`).
-
----
-
-## Key decisions (all reversible via env / `registry.json`)
-
-- **Working state = in-memory positions + SQLite event log.** Live vessel positions are
-  ephemeral (in memory); the port-call event log lives in SQLite so baselines/z-scores are
-  real and survive restarts. Fly.io config mounts a volume for it.
-- **Verified-polygon alert gate (`REQUIRE_VERIFIED_POLYGON`, default on).** Anomaly *emails*
-  fire only at `purity:high` terminals whose `berth_polygon` has been human-checked
-  (`polygon_verified:true`). The seed polygons are unverified ~2 km placeholders, so **no seed
-  terminal will email until you verify its polygon** — deliberate, given how hard the brief
-  leans on polygon accuracy. Set `REQUIRE_VERIFIED_POLYGON=0` to arm alerts on placeholders
-  (the simulator uses this to demo an alert firing). The `activity_index`/`z` numbers are
-  always computed and published regardless of the gate.
-- **AIS class is coarse by nature.** AIS ship-type can't distinguish bulk / container /
-  general cargo (all "Cargo", codes 70–79); gas carriers ride in the tanker band. So commodity
-  attribution uses the **berth tag as authoritative** and `vessel_class_hint` only as a
-  fallback at multi-commodity berths.
-
----
-
-## ⚠️ Coordinates need verification before you trust alerts
-
-Per the brief's §9, the seed centroids are **approximate** and every `berth_polygon` is a
-**first-pass ~2 km box**, flagged `polygon_verified:false`. Before relying on high-purity
-signals or alerts, redraw each polygon *tightly around the actual loading berths* using the
-World Port Index / a marine chart / satellite imagery, then set `polygon_verified:true`. A
-loose polygon that swallows a whole harbour destroys port-call precision and inflates noise.
-
----
-
-## The design invariant
-
-**Commodity/region coverage expands by editing `registry.json` only** (terminals, and if
-needed `commodity_taxonomy` strings + `country_meta` for a new producing country). If adding
-a commodity or country ever requires touching code, the abstraction is wrong — fix the
-abstraction, not the data. Everything downstream (detector, jobs, and the forthcoming
-frontend filter) reads its domain knowledge from the registry — including the taxonomy-driven
-commodity chips in the console.
-
----
-
-## What's next (in order)
-
-1. **Verify berth polygons (manual, unblocks alerts):** each terminal ships with an approximate
-   `berth_polygon` and `polygon_verified:false`. Check each against a marine chart / World Port
-   Index, tighten the box, and set `polygon_verified:true`. Until then the console flags elevated
-   terminals (dashed ring) but email alerts stay held.
-2. **Flows (Phase 2):** done — endpoint verified (`comtradeapi.un.org/data/v1/get/C/M/HS`, key via
-   `Ocp-Apim-Subscription-Key`), aggregation + trend + registry-driven HS→commodity attribution
-   complete and unit-tested. Just add `COMTRADE_KEY` (free tier) to replace the sample `flows.json`.
-3. **Prices (Phase 3):** copper is live from the World Bank Pink Sheet (no key). Remaining:
-   LME on-warrant stocks (needs a registered feed) and a licensed lithium source (GFEX/paid indices).
-4. **Deploy (Phase 5):** collector to Fly.io (`scl` region), frontend + JSON to a static host,
-   jobs on the included GitHub Actions crons; set SMTP secrets to turn on email alerts.
-```
+Built by Lucas Leturia with Claude Code.

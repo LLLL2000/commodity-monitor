@@ -3,13 +3,15 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+.pytest_cache/
 
-# Secrets — NEVER commit (real keys live here)
+# Secrets (none are needed, but never commit one by accident)
 .env
 *.key
 
-# Local runtime artifacts (SQLite DB, WAL/SHM, logs, backups, tmp snapshots)
-data/collector.db*
-*.demo-seed-backup
+# Generated on every pipeline run and deployed straight to GitHub Pages
+web/data/monitor.json
+
+# Local tooling
+.claude/
 *.log
-data/state.json.tmp

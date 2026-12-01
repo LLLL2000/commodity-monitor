@@ -1,0 +1,71 @@
+name: update
+
+# Tests, refreshes the data caches, rebuilds the page data and deploys the site.
+# One workflow on purpose: a commit made by the job's own token does not trigger
+# other workflows, so refresh and deploy have to live together.
+
+on:
+  schedule:
+    - cron: "23 11 * * *"   # daily; PortWatch itself publishes weekly
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # commit refreshed caches
+  pages: write
+  id-token: write
+
+concurrency:
+  group: update
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+
+      # A code push only needs fresh port data; the slow, rate-limited customs
+      # refresh runs on the schedule (or when triggered by hand).
+      - name: Refresh caches and build page data
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            python -m monitor update --skip-customs
+          else
+            python -m monitor update
+          fi
+
+      - name: Commit caches if the data changed
+        run: |
+          git config user.name "data-refresh"
+          git config user.email "data-refresh@users.noreply.github.com"
+          git add data
+          if git diff --cached --quiet; then
+            echo "caches unchanged"
+          else
+            through=$(python -c "import json; print(json.load(open('web/data/monitor.json'))['data_through'])")
+            git commit -m "data: refresh (port data through ${through})"
+            git push
+          fi
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+
+  deploy:
+    needs: refresh
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
