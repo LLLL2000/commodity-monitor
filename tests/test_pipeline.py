@@ -192,3 +192,22 @@ def test_customs_does_not_rerequest_permanent_gaps():
     seen = {p: {"2601"} for p in ["2019-01", "2019-02", "2024-01", "2025-04"]}
     todo = customs._months_to_request(seen, ["2601"], last_complete="2026-10")
     assert todo[0] == "2025-05" and todo[-1] == "2026-10"                  # only what follows the last cached month
+
+
+def _pw(rows):
+    return pd.DataFrame([[d, "port1", 1, tonnes, 0, 1, tonnes] for d, tonnes in rows], columns=portwatch.COLS)
+
+
+def test_revision_summary_measures_changes_to_days_already_cached():
+    cache = _pw([("2026-01-01", 100), ("2026-01-20", 100), ("2026-01-30", 100)])
+    fresh = _pw([("2026-01-20", 100), ("2026-01-30", 150), ("2026-02-05", 80)])   # new release, one day revised up
+    rev = portwatch.revision_summary(cache, fresh, date(2026, 2, 10)).set_index("days_back")
+    assert rev.loc["0-6", ["old_tonnes", "new_tonnes"]].tolist() == [100, 150]
+    assert rev.loc["7-13", ["old_tonnes", "new_tonnes"]].tolist() == [100, 100]
+    assert "28+" not in rev.index                                                  # 2026-01-01 was not re-pulled
+
+
+def test_revision_summary_is_silent_without_a_new_release():
+    cache = _pw([("2026-01-29", 100), ("2026-01-30", 100)])
+    same_release = _pw([("2026-01-29", 120), ("2026-01-30", 100)])
+    assert portwatch.revision_summary(cache, same_release, date(2026, 2, 1)).empty

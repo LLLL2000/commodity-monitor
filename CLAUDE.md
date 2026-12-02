@@ -37,7 +37,7 @@ monitor/
   build.py             caches -> web/data/monitor.json
   __main__.py          `python -m monitor update|build`
 tests/                 offline unit tests (no network)
-data/                  the three caches, committed; refreshed by the workflow
+data/                  the three caches plus portwatch_revisions.csv (one entry per PortWatch release); committed, refreshed by the workflow
 web/index.html         the page (vanilla JS, hand-written SVG charts, Leaflet map)
 web/data/monitor.json  generated, not committed
 .github/workflows/update.yml   test -> refresh -> commit caches -> deploy Pages

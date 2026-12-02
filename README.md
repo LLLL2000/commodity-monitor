@@ -111,7 +111,8 @@ python -m http.server 8000 --directory web
 - **IMF PortWatch**: daily port calls and trade-volume estimates from satellite AIS (Cerdeiro,
   Komaromi, Liu and Saeed, "World Seaborne Trade in Real Time", IMF WP/20/57). Tonnage is modelled
   from vessel size and draught, not read from manifests. Published weekly, about a week behind;
-  the most recent weeks are revised, so the pipeline re-pulls them on every run.
+  the most recent weeks are revised, so the pipeline re-pulls them on every run and logs how much
+  each release changed days it already had (`data/portwatch_revisions.csv`).
 - **UN Comtrade**: monthly net weight by HS code as reported by national customs, one to three
   months behind. The month is the declaration date, not the sailing date.
 - **Banco Central de Reserva del Peru**: monthly export volumes by product, from customs records.

@@ -67,7 +67,8 @@ def main() -> None:
         "prices": DATA / "prices_monthly.csv",
     }
     if args.command == "update":
-        daily = portwatch.update_cache(paths["daily"], reg.port_ids())
+        daily = portwatch.update_cache(paths["daily"], reg.port_ids(),
+                                       revisions_path=DATA / "portwatch_revisions.csv")
         if not args.skip_customs:
             customs.update_cache(paths["customs"], reg.customs_requests())
         cust = bcrp.update_cache(paths["customs"], reg.bcrp_requests())  # one quick call per series

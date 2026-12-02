@@ -107,7 +107,40 @@ def merge(cache: pd.DataFrame, fresh: pd.DataFrame) -> pd.DataFrame:
     return both.sort_values(["portid", "date"]).reset_index(drop=True)
 
 
-def update_cache(path: Path, port_ids: list[str], today: date | None = None) -> pd.DataFrame:
+REVISION_BUCKETS = [(0, 6), (7, 13), (14, 27), (28, 10**6)]  # days before the previous latest date
+
+
+def revision_summary(cache: pd.DataFrame, fresh: pd.DataFrame, run_date: date) -> pd.DataFrame:
+    """How much did PortWatch change port-days we already had?
+
+    Compares export tonnage in freshly pulled rows with the cached values for the
+    same (port, date), grouped by how recent the day was when it was first cached.
+    Returns no rows unless the pull brought a new release (later dates than the
+    cache held), so the log gets one entry per PortWatch update, not one per run."""
+    cols = ["run_date", "cache_through", "days_back", "port_days", "old_tonnes", "new_tonnes"]
+    if cache.empty or fresh.empty or fresh["date"].max() <= cache["date"].max():
+        return pd.DataFrame(columns=cols)
+    both = cache.merge(fresh, on=["portid", "date"], suffixes=("_old", "_new"))
+    through = cache["date"].max()
+    age = (pd.Timestamp(through) - pd.to_datetime(both["date"])).dt.days
+    rows = []
+    for lo, hi in REVISION_BUCKETS:
+        sel = both[(age >= lo) & (age <= hi)]
+        if sel.empty:
+            continue
+        rows.append({
+            "run_date": run_date.isoformat(),
+            "cache_through": through,
+            "days_back": f"{lo}-{hi}" if hi < 10**6 else f"{lo}+",
+            "port_days": len(sel),
+            "old_tonnes": int(sel["export_dry_bulk_old"].sum()),
+            "new_tonnes": int(sel["export_dry_bulk_new"].sum()),
+        })
+    return pd.DataFrame(rows, columns=cols)
+
+
+def update_cache(path: Path, port_ids: list[str], today: date | None = None,
+                 revisions_path: Path | None = None) -> pd.DataFrame:
     """Bring the cache up to date; back-fill full history for ports not yet cached."""
     today = today or date.today()
     cache = load_cache(path)
@@ -123,6 +156,11 @@ def update_cache(path: Path, port_ids: list[str], today: date | None = None) -> 
         since = date.fromisoformat(last) - timedelta(days=REVISION_WINDOW_DAYS)
         fresh = fetch_daily(old_ports, since)
         log.info("pulled %d rows since %s for %d cached port(s)", len(fresh), since, len(old_ports))
+        revisions = revision_summary(cache[cache["portid"].isin(old_ports)], fresh, today)
+        if revisions_path is not None and not revisions.empty:
+            revisions.to_csv(revisions_path, mode="a", index=False, lineterminator="\n",
+                             header=not revisions_path.exists())
+            log.info("new PortWatch release: logged revisions to %s", revisions_path.name)
         cache = merge(cache, fresh)
 
     cache = cache[cache["portid"].isin(port_ids)]
