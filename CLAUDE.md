@@ -5,7 +5,8 @@ Guidance for working on this repo with Claude Code. `README.md` has the method a
 ## What this is
 
 A static site plus a small Python pipeline. The pipeline pulls daily port activity from IMF
-PortWatch, monthly customs export volumes from UN Comtrade and monthly prices from FRED, then
+PortWatch, monthly official export volumes (UN Comtrade; Peru's central bank for Peru) and monthly
+prices from FRED, then
 writes one JSON document that `web/index.html` renders. A GitHub Actions cron runs it daily and
 deploys to GitHub Pages. No server, no API keys, no secrets.
 
@@ -14,8 +15,8 @@ Do not rename the repository and do not leave the page showing sample, simulated
 
 ## The rule that governs the design
 
-**Coverage grows by editing `registry.json` only.** A corridor is a list of ports, an HS code
-list and a country. Never hardcode a port, commodity, country or HS code in Python or in the
+**Coverage grows by editing `registry.json` only.** A corridor is a list of ports, a country and
+one official series (`customs.source` is `comtrade` with HS codes, or `bcrp` with a series code). Never hardcode a port, commodity, country or HS code in Python or in the
 page. `monitor/registry.py` is the only reader of `registry.json`.
 
 Ports go into a corridor on prior knowledge of what they ship. Do not add or drop a port
@@ -29,8 +30,10 @@ monitor/
   registry.py          loads and validates the registry
   portwatch.py         IMF PortWatch client + daily cache (re-pulls a 45-day revision window)
   customs.py           UN Comtrade keyless client + monthly cache (one period per request, rate-limited)
+  bcrp.py              Peru central bank client; writes into the same cache as reporter "BCRP"
   prices.py            FRED CSV client + cache
-  stats.py             pure functions: rolling activity, robust z, NNLS bridge, pseudo-real-time scoring
+  stats.py             pure functions: rolling activity, robust z, NNLS bridge with registration lag,
+                       pseudo-real-time scoring, Diebold-Mariano test
   build.py             caches -> web/data/monitor.json
   __main__.py          `python -m monitor update|build`
 tests/                 offline unit tests (no network)
@@ -55,7 +58,13 @@ python -m http.server 8000 --directory web # preview
 
 - `monitor.json` must be strict JSON (`allow_nan=False`); route every number through `build._num`.
 - The Comtrade keyless endpoint serves one period per call and returns HTTP 429 in bursts. A
-  full back-fill for a new country takes about 15 minutes. The cache is checkpointed per country.
+  full back-fill for a new country takes 5 to 15 minutes; it happens automatically the first time
+  a reporter or HS code appears in the registry, and the cache is checkpointed per country. After
+  that only the trailing 8 months are re-requested.
+- PortWatch rejects deep row offsets on multi-port queries; `portwatch.py` pages one port at a
+  time with a date cursor. Do not go back to `resultOffset`.
+- Before adding a corridor, check that the country reports monthly to Comtrade for the whole
+  sample (Peru does not, hence `bcrp.py`). An official series with gaps cannot be scored.
 - FRED stalls requests that send a browser User-Agent from a script; keep the honest one in `prices.py`.
 - Pseudo-real-time scoring must never see unpublished customs data. `tests/test_stats.py` has a
   tamper test for this; keep it passing if the model changes.

@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from monitor import build, customs, portwatch, prices
+from monitor import bcrp, build, customs, portwatch, prices
 from monitor.registry import Registry
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -71,6 +71,27 @@ def test_customs_cache_fills_gaps_and_writes_explicit_zeros(tmp_path, monkeypatc
     assert len(zeros) == 3 and (zeros["net_kg"] == 0).all()
 
 
+def test_bcrp_parse_converts_units_and_skips_unpublished():
+    payload = {"periods": [
+        {"name": "Jan.2019", "values": ["197.9"]},
+        {"name": "Feb.2019", "values": ["n.d."]},
+        {"name": "Dec.2025", "values": ["240.5"]},
+    ]}
+    rows = bcrp.parse(payload, "PN38783BM", tonnes_per_unit=1000)
+    assert [r["period"] for r in rows] == ["2019-01", "2025-12"]
+    assert rows[0]["net_kg"] == pytest.approx(197.9 * 1000 * 1000)
+    assert {r["reporter"] for r in rows} == {"BCRP"} and {r["hs"] for r in rows} == {"PN38783BM"}
+
+
+def test_registry_routes_each_corridor_to_its_official_source():
+    reg = Registry.load(ROOT / "registry.json")
+    for c in reg.corridors:
+        if c.source == "bcrp":
+            assert reg.reporter(c) == "BCRP" and c.codes[0] in reg.bcrp_requests()
+        else:
+            assert set(c.codes) <= set(reg.customs_requests()[reg.reporter(c)])
+
+
 # --- portwatch cache ------------------------------------------------------
 def test_merge_lets_fresh_rows_replace_revised_days():
     cols = portwatch.COLS
@@ -120,3 +141,54 @@ def test_customs_series_requires_every_hs_code():
     })
     s = build.customs_series(cust, "152", ("2601", "2603"))
     assert s.to_dict() == {"2025-01": 3.0}
+
+
+def test_customs_series_treats_value_without_weight_as_missing_not_zero():
+    cust = pd.DataFrame({
+        "reporter": ["36"] * 3, "period": ["2025-04", "2025-05", "2025-06"], "hs": ["2601"] * 3,
+        "net_kg": [73e9, 0.0, 85e9], "value_usd": [6.1e9, 6.6e9, 7.0e9],
+    })
+    s = build.customs_series(cust, "36", ("2601",))
+    assert list(s.index) == ["2025-04", "2025-06"]          # May has a value but no weight
+    explicit_zero = cust.assign(value_usd=[6.1e9, 0.0, 7.0e9])
+    assert build.customs_series(explicit_zero, "36", ("2601",)).loc["2025-05"] == 0.0  # a true zero stays
+
+
+def test_report_prints_one_row_per_corridor(synthetic_doc):
+    from monitor.__main__ import report
+    text = report(synthetic_doc)
+    rows = [line for line in text.splitlines() if line.startswith("| C |")]
+    assert len(rows) == 1 and "(p = " in rows[0]
+
+
+def _row(reporter, period, hs="2601"):
+    return {"reporter": reporter, "period": period, "hs": hs, "net_kg": 1.0, "value_usd": 1.0}
+
+
+def test_customs_backfill_stops_on_quota_and_resumes_after_the_last_cached_month(tmp_path, monkeypatch):
+    monkeypatch.setattr(customs, "PAUSE_S", 0)
+    path = tmp_path / "customs.csv"
+    calls = []
+
+    def quota_after_three(reporter, period, hs_codes, retries=4):
+        calls.append((reporter, period))
+        if len(calls) > 3:
+            raise customs.QuotaExhausted("out")
+        return [_row(reporter, period)]
+
+    monkeypatch.setattr(customs, "fetch_month", quota_after_three)
+    cache = customs.update_cache(path, {"36": ["2601"], "76": ["2601"]}, today=date(2019, 12, 15))
+    assert set(cache["period"]) == {"2019-01", "2019-02", "2019-03"}      # kept what was fetched
+    assert {r for r, _ in calls} == {"36"}                                 # never moved on to the next reporter
+
+    calls.clear()
+    monkeypatch.setattr(customs, "fetch_month", lambda r, p, h, retries=4: calls.append((r, p)) or [_row(r, p)])
+    cache = customs.update_cache(path, {"36": ["2601"], "76": ["2601"]}, today=date(2019, 12, 15))
+    assert [p for r, p in calls if r == "36"][0] == "2019-04"             # resumed, did not start over
+    assert len(cache[cache["reporter"] == "76"]) == 11                     # the new reporter got its full history
+
+
+def test_customs_does_not_rerequest_permanent_gaps():
+    seen = {p: {"2601"} for p in ["2019-01", "2019-02", "2024-01", "2025-04"]}
+    todo = customs._months_to_request(seen, ["2601"], last_complete="2026-10")
+    assert todo[0] == "2025-05" and todo[-1] == "2026-10"                  # only what follows the last cached month

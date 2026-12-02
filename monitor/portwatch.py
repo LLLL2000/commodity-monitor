@@ -57,30 +57,37 @@ def _get(layer: str, params: dict, retries: int = 5) -> dict:
     raise RuntimeError(f"PortWatch unreachable after {retries} attempts") from last
 
 
-def fetch_daily(port_ids: list[str], since: date) -> pd.DataFrame:
-    """All daily rows for `port_ids` on or after `since`, paged."""
-    ids = ",".join(f"'{p}'" for p in sorted(port_ids))
-    where = f"portid IN ({ids}) AND date >= DATE '{since.isoformat()}'"
+def _fetch_port(port_id: str, since: date) -> list[dict]:
+    """One port's daily rows on or after `since`.
+
+    Pages by date (each request starts after the last date already received)
+    rather than by row offset: the service rejects deep offsets on large
+    multi-port queries, and one row per port-day makes the date a clean cursor."""
     rows: list[dict] = []
-    offset = 0
+    cursor = since.isoformat()
+    op = ">="
     while True:
         payload = _get(
             DAILY_LAYER,
             {
-                "where": where,
+                "where": f"portid = '{port_id}' AND date {op} DATE '{cursor}'",
                 "outFields": ",".join(COLS),
-                "orderByFields": "portid,date",
-                "resultOffset": offset,
+                "orderByFields": "date",
                 "resultRecordCount": PAGE,
             },
         )
         batch = [f["attributes"] for f in payload.get("features", [])]
         rows.extend(batch)
-        offset += len(batch)
-        if len(batch) < PAGE and not payload.get("exceededTransferLimit"):
-            break
-        if not batch:
-            break
+        if len(batch) < PAGE:
+            return rows
+        cursor, op = batch[-1]["date"], ">"
+
+
+def fetch_daily(port_ids: list[str], since: date) -> pd.DataFrame:
+    """All daily rows for `port_ids` on or after `since`."""
+    rows: list[dict] = []
+    for port_id in sorted(port_ids):
+        rows.extend(_fetch_port(port_id, since))
     df = pd.DataFrame(rows, columns=COLS)
     if not df.empty:
         df[VALUE_COLS] = df[VALUE_COLS].fillna(0).astype("int64")

@@ -6,6 +6,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+SOURCES = {
+    "comtrade": "UN Comtrade (national customs)",
+    "bcrp": "Banco Central de Reserva del Peru (customs records)",
+}
+
+
 @dataclass(frozen=True)
 class Port:
     id: str
@@ -24,7 +30,9 @@ class Corridor:
     country: str
     commodity: str
     ports: tuple[str, ...]
-    hs: tuple[str, ...]
+    source: str               # "comtrade" or "bcrp"
+    codes: tuple[str, ...]    # HS codes (comtrade) or one series code (bcrp)
+    tonnes_per_unit: float    # bcrp only: tonnes per reported unit
     customs_label: str
     note: str
 
@@ -48,7 +56,9 @@ class Registry:
                 country=c["country"],
                 commodity=c["commodity"],
                 ports=tuple(c["ports"]),
-                hs=tuple(c["customs"]["hs"]),
+                source=c["customs"].get("source", "comtrade"),
+                codes=tuple(c["customs"].get("hs") or [c["customs"]["series"]]),
+                tonnes_per_unit=float(c["customs"].get("tonnes_per_unit", 1.0)),
                 customs_label=c["customs"]["label"],
                 note=c.get("note", ""),
             )
@@ -67,8 +77,12 @@ class Registry:
                 raise ValueError(f"{c.id}: unknown country {c.country}")
             if c.commodity not in self.prices:
                 raise ValueError(f"{c.id}: no price series for commodity {c.commodity}")
-            if not c.ports or not c.hs:
-                raise ValueError(f"{c.id}: needs at least one port and one HS code")
+            if not c.ports or not c.codes:
+                raise ValueError(f"{c.id}: needs at least one port and one official series")
+            if c.source not in SOURCES:
+                raise ValueError(f"{c.id}: unknown customs source {c.source}")
+            if c.source == "comtrade" and "comtrade_reporter" not in self.countries[c.country]:
+                raise ValueError(f"{c.id}: {c.country} has no comtrade_reporter")
             for pid in c.ports:
                 if pid not in self.ports:
                     raise ValueError(f"{c.id}: unknown port {pid}")
@@ -83,8 +97,19 @@ class Registry:
         """Comtrade reporter code -> HS codes needed."""
         out: dict[str, set[str]] = {}
         for c in self.corridors:
-            out.setdefault(self.countries[c.country]["comtrade_reporter"], set()).update(c.hs)
+            if c.source == "comtrade":
+                out.setdefault(self.countries[c.country]["comtrade_reporter"], set()).update(c.codes)
         return {rep: sorted(hs) for rep, hs in out.items()}
 
+    def bcrp_requests(self) -> dict[str, float]:
+        """BCRP series code -> tonnes per reported unit."""
+        return {c.codes[0]: c.tonnes_per_unit for c in self.corridors if c.source == "bcrp"}
+
     def reporter(self, corridor: Corridor) -> str:
+        """Key under which the corridor's official series sits in the customs cache."""
+        if corridor.source == "bcrp":
+            return "BCRP"
         return self.countries[corridor.country]["comtrade_reporter"]
+
+    def source_name(self, corridor: Corridor) -> str:
+        return SOURCES[corridor.source]

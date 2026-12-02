@@ -56,11 +56,17 @@ def monthly_ports(tons: pd.DataFrame) -> tuple[pd.DataFrame, dict | None]:
 
 
 def customs_series(customs: pd.DataFrame, reporter: str, hs: tuple[str, ...]) -> pd.Series:
-    """Monthly customs export volume in tonnes, summed over the corridor's HS codes."""
+    """Monthly official export volume in tonnes, summed over the corridor's codes.
+
+    A month counts as published only if every code is present with a usable weight.
+    Comtrade sometimes carries a trade value with no net weight (Australian iron ore
+    has several such months); that is a missing observation, not zero exports, and
+    the month is left out rather than imputed."""
     sel = customs[(customs["reporter"] == reporter) & (customs["hs"].isin(hs))]
-    # Only months in which every HS code is present count as published.
+    no_weight = (sel["net_kg"].fillna(0) <= 0) & (sel["value_usd"].fillna(0) > 0)
+    bad = set(sel.loc[no_weight, "period"])
     n_codes = sel.groupby("period")["hs"].nunique()
-    full = n_codes[n_codes == len(set(hs))].index
+    full = [p for p in n_codes[n_codes == len(set(hs))].index if p not in bad]
     return sel[sel["period"].isin(full)].groupby("period")["net_kg"].sum() / 1000.0
 
 
@@ -90,7 +96,7 @@ def build_corridor(c: Corridor, reg: Registry, tons: pd.DataFrame, calls: pd.Dat
 
     # Bridge to customs.
     X, partial = monthly_ports(tons[ports])
-    y = customs_series(customs, reg.reporter(c), c.hs).reindex(X.index)
+    y = customs_series(customs, reg.reporter(c), c.codes).reindex(X.index)
     prt = stats.pseudo_real_time(X, y)
     ev = stats.evaluate(y, prt)
     model = stats.fit_bridge(X, y) if y.notna().sum() >= stats.MIN_TRAIN else None
@@ -142,6 +148,8 @@ def build_corridor(c: Corridor, reg: Registry, tons: pd.DataFrame, calls: pd.Dat
         "rmse_ratio": _num(ev.get("rmse_ratio"), 3),
         "rmse_seasonal": _num(ev.get("rmse_seasonal")),
         "rmse_ratio_seasonal": _num(ev.get("rmse_ratio_seasonal"), 3),
+        "dm_p_benchmark": _num(ev.get("dm_p_benchmark"), 3),
+        "dm_p_seasonal": _num(ev.get("dm_p_seasonal"), 3),
         "mape_model": _num(ev.get("mape_model"), 4),
         "mape_benchmark": _num(ev.get("mape_benchmark"), 4),
         "corr_nowcast": _num(ev.get("corr"), 3),
@@ -159,6 +167,7 @@ def build_corridor(c: Corridor, reg: Registry, tons: pd.DataFrame, calls: pd.Dat
         p = reg.ports[pid]
         r_t = stats.rolling_sum(tons[pid])
         r_c = stats.rolling_sum(calls[pid])
+        z_p = stats.robust_z(r_t, stats.reference_stats(r_t))[last]
         port_rows.append({
             "id": pid,
             "name": p.name,
@@ -168,6 +177,8 @@ def build_corridor(c: Corridor, reg: Registry, tons: pd.DataFrame, calls: pd.Dat
             "tonnes_28d": _num(r_t[last]),
             "tonnes_28d_year_ago": _num(r_t.get(year_ago)),
             "calls_28d": _num(r_c[last]),
+            "z": _num(z_p, 2),
+            "status": stats.classify(z_p),
             "share_12m": _num(last12[pid] / last12.sum(), 4) if last12.sum() > 0 else None,
             "weight": _num(model.weights[pid], 4) if model else None,
             "spark": [_num(v) for v in X[pid].iloc[-SPARK_MONTHS:]],
@@ -181,6 +192,7 @@ def build_corridor(c: Corridor, reg: Registry, tons: pd.DataFrame, calls: pd.Dat
         "country": reg.countries[c.country]["name"],
         "commodity": c.commodity,
         "customs_label": c.customs_label,
+        "customs_source": reg.source_name(c),
         "note": c.note,
         "kpi": {
             "tonnes_28d": _num(roll_t[last]),

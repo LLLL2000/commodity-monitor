@@ -7,8 +7,15 @@
       "comtrade_reporter": "152"
     },
     "PER": {
-      "name": "Peru",
-      "comtrade_reporter": "604"
+      "name": "Peru"
+    },
+    "AUS": {
+      "name": "Australia",
+      "comtrade_reporter": "36"
+    },
+    "ZAF": {
+      "name": "South Africa",
+      "comtrade_reporter": "710"
     }
   },
   "prices": {
@@ -21,6 +28,11 @@
       "label": "Iron ore",
       "fred_series": "PIORECRUSDM",
       "unit": "USD/t"
+    },
+    "coal": {
+      "label": "Coal (Newcastle)",
+      "fred_series": "PCOALAUUSDM",
+      "unit": "USD/t"
     }
   },
   "ports": {
@@ -29,7 +41,7 @@
       "country": "CHL",
       "lat": -23.6509,
       "lon": -70.4049,
-      "cargo": "Copper concentrate (Antofagasta bay terminals, incl. Escondida's Coloso loader); cathodes in containers"
+      "cargo": "Copper concentrate and cathodes (Antofagasta bay; Escondida loads at Coloso, 15 km south of the city port)"
     },
     "port728": {
       "name": "Mejillones",
@@ -121,9 +133,165 @@
       "lat": -15.2582,
       "lon": -75.2395,
       "cargo": "Iron ore (Shougang Hierro Peru, Marcona), single-purpose terminal"
+    },
+    "port955": {
+      "name": "Port Hedland",
+      "country": "AUS",
+      "lat": -20.331,
+      "lon": 118.564,
+      "cargo": "Iron ore (BHP, Fortescue, Roy Hill); the largest bulk export port in the world"
+    },
+    "port981": {
+      "name": "Port Walcott",
+      "country": "AUS",
+      "lat": -20.608,
+      "lon": 117.166,
+      "cargo": "Iron ore (Rio Tinto, Cape Lambert)"
+    },
+    "port276": {
+      "name": "Dampier",
+      "country": "AUS",
+      "lat": -20.627,
+      "lon": 116.742,
+      "cargo": "Iron ore (Rio Tinto); also salt and LNG"
+    },
+    "port816": {
+      "name": "Newcastle",
+      "country": "AUS",
+      "lat": -32.894,
+      "lon": 151.758,
+      "cargo": "Thermal coal (Hunter Valley); the largest coal export port in the world"
+    },
+    "port458": {
+      "name": "Hay Point",
+      "country": "AUS",
+      "lat": -21.281,
+      "lon": 149.287,
+      "cargo": "Metallurgical coal (Hay Point and Dalrymple Bay terminals)"
+    },
+    "port398": {
+      "name": "Gladstone",
+      "country": "AUS",
+      "lat": -23.819,
+      "lon": 151.216,
+      "cargo": "Coal; also alumina, bauxite imports and LNG"
+    },
+    "port0": {
+      "name": "Abbot Point",
+      "country": "AUS",
+      "lat": -19.894,
+      "lon": 148.078,
+      "cargo": "Coal (Bowen and Galilee basins)"
+    },
+    "port959": {
+      "name": "Port Kembla",
+      "country": "AUS",
+      "lat": -34.462,
+      "lon": 150.884,
+      "cargo": "Coal (Illawarra); grain; steelworks inputs"
+    },
+    "port174": {
+      "name": "Brisbane",
+      "country": "AUS",
+      "lat": -27.409,
+      "lon": 153.146,
+      "cargo": "Coal (Surat and Clarence-Moreton basins); general cargo and grain"
+    },
+    "port1099": {
+      "name": "Richards Bay",
+      "country": "ZAF",
+      "lat": -28.792,
+      "lon": 32.039,
+      "cargo": "Coal (Richards Bay Coal Terminal); chrome and other bulk minerals"
+    },
+    "port1133": {
+      "name": "Saldanha Bay",
+      "country": "ZAF",
+      "lat": -32.998,
+      "lon": 18.008,
+      "cargo": "Iron ore (Sishen-Saldanha line)"
     }
   },
   "corridors": [
+    {
+      "id": "aus-iron",
+      "label": "Australia iron ore",
+      "title": "Australia - iron ore",
+      "country": "AUS",
+      "commodity": "iron_ore",
+      "ports": [
+        "port955",
+        "port981",
+        "port276"
+      ],
+      "customs": {
+        "hs": [
+          "2601"
+        ],
+        "label": "iron ores and concentrates (HS 2601)",
+        "unit": "t"
+      },
+      "note": "The cleanest test of the method: the three Pilbara ports load the great majority of Australian iron ore and almost nothing else in bulk."
+    },
+    {
+      "id": "aus-coal",
+      "label": "Australia coal",
+      "title": "Australia - coal",
+      "country": "AUS",
+      "commodity": "coal",
+      "ports": [
+        "port816",
+        "port458",
+        "port398",
+        "port0",
+        "port959",
+        "port174"
+      ],
+      "customs": {
+        "hs": [
+          "2701"
+        ],
+        "label": "coal (HS 2701)",
+        "unit": "t"
+      },
+      "note": "Six coal ports in Queensland and New South Wales. Gladstone, Brisbane and Port Kembla are mixed ports that also load alumina, grain and general cargo."
+    },
+    {
+      "id": "zaf-coal",
+      "label": "South Africa coal",
+      "title": "South Africa - coal",
+      "country": "ZAF",
+      "commodity": "coal",
+      "ports": [
+        "port1099"
+      ],
+      "customs": {
+        "hs": [
+          "2701"
+        ],
+        "label": "coal (HS 2701)",
+        "unit": "t"
+      },
+      "note": "A single port. Richards Bay is dominated by its coal terminal but also ships chrome ore and other bulk minerals."
+    },
+    {
+      "id": "zaf-iron",
+      "label": "South Africa iron ore",
+      "title": "South Africa - iron ore",
+      "country": "ZAF",
+      "commodity": "iron_ore",
+      "ports": [
+        "port1133"
+      ],
+      "customs": {
+        "hs": [
+          "2601"
+        ],
+        "label": "iron ores and concentrates (HS 2601)",
+        "unit": "t"
+      },
+      "note": "A single-purpose port at the end of the Sishen-Saldanha ore railway."
+    },
     {
       "id": "chl-copper",
       "label": "Chile copper",
@@ -181,13 +349,12 @@
         "port1132"
       ],
       "customs": {
-        "hs": [
-          "2603"
-        ],
-        "label": "copper ores and concentrates (HS 2603)",
-        "unit": "t"
+        "source": "bcrp",
+        "series": "PN38783BM",
+        "tonnes_per_unit": 1000,
+        "label": "copper (central bank export volume series, contained metal)"
       },
-      "note": "Peru has not reported monthly data to UN Comtrade consistently since 2020, so there are too few customs observations to score a nowcast. The corridor is monitored for activity only."
+      "note": "Peru's concentrate ports: Matarani for the southern mines, Punta Lobitos for Antamina, Ilo for Southern Copper and Quellaveco, plus the mixed ports of Callao and Salaverry. The official series counts contained copper, not gross weight."
     },
     {
       "id": "per-iron",
@@ -199,13 +366,12 @@
         "port91"
       ],
       "customs": {
-        "hs": [
-          "2601"
-        ],
-        "label": "iron ores and concentrates (HS 2601)",
-        "unit": "t"
+        "source": "bcrp",
+        "series": "PN38789BM",
+        "tonnes_per_unit": 1000000,
+        "label": "iron ore (central bank export volume series)"
       },
-      "note": "Peru has not reported monthly data to UN Comtrade consistently since 2020, so there are too few customs observations to score a nowcast. The corridor is monitored for activity only."
+      "note": "A single-purpose terminal: San Nicolas loads the output of the Marcona iron-ore mine and nothing else."
     }
   ]
 }

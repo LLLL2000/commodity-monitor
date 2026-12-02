@@ -15,6 +15,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 from scipy.optimize import nnls
+from scipy.stats import t as student_t
 
 WINDOW_DAYS = 28        # activity is read on a 4-week rolling sum
 REFERENCE_DAYS = 730    # ...and compared with the two years before that window
@@ -138,6 +139,29 @@ def _rmse(err: pd.Series) -> float:
     return float(np.sqrt((err**2).mean()))
 
 
+def diebold_mariano(err_model: pd.Series, err_rival: pd.Series, horizon: int) -> float | None:
+    """One-sided p-value for H0 'the model is no more accurate than the rival' under
+    squared-error loss (Diebold and Mariano 1995), with the small-sample correction
+    of Harvey, Leybourne and Newbold (1997). `horizon` is the forecast horizon in
+    months: the long-run variance uses autocovariances up to horizon - 1, because
+    errors of overlapping forecasts are serially correlated by construction."""
+    d = (err_rival**2 - err_model**2).to_numpy(float)
+    n = len(d)
+    if n < 2 * horizon + 2:
+        return None
+    dc = d - d.mean()
+    lrv = float(dc @ dc) / n
+    for k in range(1, horizon):
+        lrv += 2.0 * float(dc[k:] @ dc[:-k]) / n
+    if lrv <= 0:  # the rectangular kernel is not guaranteed positive; fall back to the variance
+        lrv = float(dc @ dc) / n
+    if lrv <= 0:
+        return None
+    dm = d.mean() / np.sqrt(lrv / n)
+    dm *= np.sqrt((n + 1 - 2 * horizon + horizon * (horizon - 1) / n) / n)
+    return float(student_t.sf(dm, df=n - 1))
+
+
 def evaluate(y: pd.Series, prt: pd.DataFrame) -> dict:
     """Out-of-sample accuracy of the nowcast against the two naive rules, on the
     months where all three exist."""
@@ -147,6 +171,7 @@ def evaluate(y: pd.Series, prt: pd.DataFrame) -> dict:
     err = both[["nowcast", "benchmark", "seasonal"]].sub(both["y"], axis=0)
     rmse = {k: _rmse(err[k]) for k in err}
     pos = both["y"] > 0
+    horizon = PUBLICATION_LAG + 1  # the newest customs month in the training sample is this far back
     return {
         "n": int(len(both)),
         "first": both.index[0],
@@ -156,6 +181,8 @@ def evaluate(y: pd.Series, prt: pd.DataFrame) -> dict:
         "rmse_seasonal": rmse["seasonal"],
         "rmse_ratio": rmse["nowcast"] / rmse["benchmark"] if rmse["benchmark"] > 0 else None,
         "rmse_ratio_seasonal": rmse["nowcast"] / rmse["seasonal"] if rmse["seasonal"] > 0 else None,
+        "dm_p_benchmark": diebold_mariano(err["nowcast"], err["benchmark"], horizon),
+        "dm_p_seasonal": diebold_mariano(err["nowcast"], err["seasonal"], horizon),
         "mape_model": float((err["nowcast"].abs() / both["y"])[pos].mean()),
         "mape_benchmark": float((err["benchmark"].abs() / both["y"])[pos].mean()),
         "corr": float(np.corrcoef(both["nowcast"], both["y"])[0, 1]),

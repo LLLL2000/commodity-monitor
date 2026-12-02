@@ -63,8 +63,13 @@ def parse_rows(payload: dict) -> list[dict]:
     return rows
 
 
+class QuotaExhausted(Exception):
+    """The keyless endpoint answered HTTP 403: its call quota for the hour is used up."""
+
+
 def fetch_month(reporter: str, period: str, hs_codes: list[str], retries: int = 4) -> list[dict] | None:
-    """Rows for one reporter-month, [] if not yet published, None if the request failed."""
+    """Rows for one reporter-month, [] if not yet published, None if the request failed.
+    Raises QuotaExhausted on HTTP 403, where retrying only wastes time."""
     params = {
         "reporterCode": reporter,
         "period": period.replace("-", ""),
@@ -81,6 +86,8 @@ def fetch_month(reporter: str, period: str, hs_codes: list[str], retries: int = 
             with urllib.request.urlopen(url, timeout=60) as r:
                 return parse_rows(json.load(r))
         except urllib.error.HTTPError as exc:
+            if exc.code == 403:
+                raise QuotaExhausted(f"Comtrade quota exhausted at {reporter} {period}") from exc
             wait = 15 * (attempt + 1) if exc.code == 429 else 4 * (attempt + 1)
             log.warning("Comtrade %s %s -> HTTP %s; retrying in %ss", reporter, period, exc.code, wait)
             time.sleep(wait)
@@ -96,31 +103,55 @@ def load_cache(path: Path) -> pd.DataFrame:
     return pd.read_csv(path, dtype={"reporter": str, "period": str, "hs": str})
 
 
+def _months_to_request(seen: dict[str, set], hs_codes: list[str], last_complete: str) -> list[str]:
+    """Which months to ask for, given what the cache already holds for one reporter.
+
+    * a reporter or HS code new to the cache: the whole history;
+    * otherwise the trailing REFRESH_MONTHS (new releases and revisions), plus every
+      month after the last cached one, which resumes a back-fill that was cut short.
+
+    Months missing from the middle of the cached range are not asked for again: some
+    countries leave permanent gaps in their monthly reporting."""
+    history = months_between(HISTORY_START, last_complete)
+    known = set().union(*seen.values()) if seen else set()
+    if not set(hs_codes) <= known:
+        return history
+    refresh_from = shift_month(last_complete, -(REFRESH_MONTHS - 1))
+    last_cached = max(seen)
+    return [p for p in history if p >= refresh_from or p > last_cached]
+
+
 def update_cache(path: Path, wanted: dict[str, list[str]], today: date | None = None) -> pd.DataFrame:
-    """`wanted` maps Comtrade reporter code -> HS codes. Fetches missing history plus
-    the trailing REFRESH_MONTHS, merges into the cache and writes it back."""
+    """`wanted` maps Comtrade reporter code -> HS codes. Fetches what `_months_to_request`
+    asks for, merges it into the cache and writes it back after every reporter, so a
+    long back-fill survives an interruption. Stops quietly when the quota runs out;
+    the next run picks up where this one stopped."""
     today = today or date.today()
     last_complete = shift_month(f"{today.year}-{today.month:02d}", -1)
+    refresh_from = shift_month(last_complete, -(REFRESH_MONTHS - 1))
     cache = load_cache(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    out_of_quota = False
     for reporter, hs_codes in sorted(wanted.items()):
+        if out_of_quota:
+            break
         fresh: list[dict] = []
         have = cache[cache["reporter"] == reporter]
         seen = have.groupby("period")["hs"].agg(set).to_dict() if not have.empty else {}
-        refresh_from = shift_month(last_complete, -(REFRESH_MONTHS - 1))
-        # Re-request the trailing window. The full history is requested only for a
-        # reporter or HS code that is new to the cache: some countries leave permanent
-        # gaps in their monthly reporting, and asking for those every day is pointless.
-        known = set().union(*seen.values()) if seen else set()
-        backfill = not set(hs_codes) <= known
-        todo = [
-            p
-            for p in months_between(HISTORY_START, last_complete)
-            if p >= refresh_from or backfill
-        ]
+        todo = _months_to_request(seen, hs_codes, last_complete)
         log.info("Comtrade reporter %s: requesting %d month(s)", reporter, len(todo))
         for period in todo:
-            rows = fetch_month(reporter, period, hs_codes)
+            try:
+                rows = fetch_month(reporter, period, hs_codes)
+            except QuotaExhausted as exc:
+                log.warning("%s; keeping what was fetched and stopping for this run", exc)
+                out_of_quota = True
+                break
+            if rows is None and period < refresh_from:
+                # A failed request inside a back-fill: stop here rather than leave a hole
+                # that would later be mistaken for a month the country never reported.
+                log.warning("Comtrade %s: back-fill interrupted at %s", reporter, period)
+                break
             if rows:
                 # A published month with no trade in a code gets an explicit zero, so
                 # "nothing exported" is distinguishable from "not fetched yet".
@@ -136,7 +167,6 @@ def update_cache(path: Path, wanted: dict[str, list[str]], today: date | None = 
             new = pd.DataFrame(fresh, columns=COLS)
             cache = new if cache.empty else pd.concat([cache, new], ignore_index=True)
             cache = cache.drop_duplicates(subset=["reporter", "period", "hs"], keep="last")
-        # Checkpoint after every reporter: a long back-fill survives an interruption.
         cache = cache.sort_values(["reporter", "hs", "period"]).reset_index(drop=True)
         cache.to_csv(path, index=False, lineterminator="\n")
     return cache

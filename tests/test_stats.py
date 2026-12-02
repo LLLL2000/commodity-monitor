@@ -120,3 +120,25 @@ def test_pct_change_guards_bad_bases():
     assert stats.pct_change(110, 100) == pytest.approx(0.10)
     assert stats.pct_change(110, 0) is None
     assert stats.pct_change(110, float("nan")) is None
+
+
+def test_diebold_mariano_separates_real_skill_from_noise():
+    rng = np.random.default_rng(6)
+    n = 60
+    good = pd.Series(rng.normal(0, 1, n))
+    bad = pd.Series(rng.normal(0, 3, n))
+    same = pd.Series(rng.normal(0, 1, n))
+    assert stats.diebold_mariano(good, bad, horizon=3) < 0.01      # clearly more accurate
+    assert stats.diebold_mariano(bad, good, horizon=3) > 0.99      # clearly less accurate
+    assert 0.05 < stats.diebold_mariano(good, same, horizon=3) < 0.95
+    assert stats.diebold_mariano(good.iloc[:5], bad.iloc[:5], horizon=3) is None  # too short to test
+
+
+def test_diebold_mariano_is_calibrated_under_the_null():
+    """With equally accurate forecasts, about 10% of p-values should fall below 0.10."""
+    rng = np.random.default_rng(8)
+    reject = sum(
+        stats.diebold_mariano(pd.Series(rng.normal(0, 1, 55)), pd.Series(rng.normal(0, 1, 55)), horizon=3) < 0.10
+        for _ in range(2000)
+    )
+    assert 0.07 < reject / 2000 < 0.14

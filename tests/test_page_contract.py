@@ -27,13 +27,16 @@ def test_page_only_reads_keys_the_build_emits(synthetic_doc):
     c = synthetic_doc["corridors"][0]
     tiles, validation, ports = _function("renderTiles"), _function("renderValidation"), _function("renderPorts")
     assert _keys_used(tiles, "k") <= set(c["kpi"])
-    assert _keys_used(tiles, "price") - {"values"} <= set(synthetic_doc["prices"]["copper"])
+    assert _keys_used(tiles, "price") <= set(synthetic_doc["prices"]["copper"])
     assert _keys_used(validation, "ev") <= set(c["evaluation"])
     assert _keys_used(validation, "m") <= set(c["monthly"])
     assert _keys_used(validation, "nc") <= set(c["monthly"]["nowcasts"][0])
     assert _keys_used(ports, "p") <= set(c["ports"][0])
     assert _keys_used(_function("renderActivity"), "a") <= set(c["activity"])
     assert _keys_used(PAGE, "DOC") <= set(synthetic_doc)
+    overview = _function("renderOverview")
+    assert _keys_used(overview, "k") <= set(c["kpi"]) and _keys_used(overview, "ev") <= set(c["evaluation"])
+    assert _keys_used(overview, "c") <= set(c)
     assert len(_keys_used(validation, "ev")) >= 8  # the regex really is finding the reads
 
 
